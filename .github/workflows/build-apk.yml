@@ -26,6 +26,7 @@ jobs:
           FAIL=""
           for ZIP in *.zip; do
             NAME="${ZIP%.zip}"
+            mkdir -p "src/$NAME"
             unzip -q -o "$ZIP" -d "src/$NAME"
             SET=$(find "src/$NAME" \( -name settings.gradle.kts -o -name settings.gradle \) -not -path "*/node_modules/*" | head -n 1)
             if [ -z "$SET" ]; then echo "::notice::$ZIP has no Android project - skipped"; continue; fi
