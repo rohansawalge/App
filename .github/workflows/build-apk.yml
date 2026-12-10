@@ -10,19 +10,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Unzip project
-        run: |
-          ZIP=$(ls *.zip | head -n 1)
-          echo "Using $ZIP"
-          unzip -q -o "$ZIP" -d src
-          PROJ=$(dirname $(find src -name settings.gradle.kts | head -n 1))
-          echo "PROJ=$PROJ" >> $GITHUB_ENV
-
-      - name: Set server address (optional)
-        if: ${{ vars.API_URL != '' }}
-        run: |
-          echo "window.GATE_CONFIG = { API_URL: \"${{ vars.API_URL }}\" };" > "$PROJ/app/src/main/assets/www/config.js"
-
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -32,11 +19,33 @@ jobs:
         with:
           gradle-version: "8.7"
 
-      - name: Build debug APK
-        working-directory: ${{ env.PROJ }}
-        run: gradle assembleDebug --no-daemon
+      # Builds every uploaded zip that contains an Android project; zips without one are skipped.
+      - name: Build all apps
+        run: |
+          mkdir -p apks
+          FAIL=""
+          for ZIP in *.zip; do
+            NAME="${ZIP%.zip}"
+            unzip -q -o "$ZIP" -d "src/$NAME"
+            SET=$(find "src/$NAME" \( -name settings.gradle.kts -o -name settings.gradle \) -not -path "*/node_modules/*" | head -n 1)
+            if [ -z "$SET" ]; then echo "::notice::$ZIP has no Android project - skipped"; continue; fi
+            PROJ=$(dirname "$SET")
+            if [ -n "${{ vars.API_URL }}" ] && [ -d "$PROJ/app/src/main/assets/www" ]; then
+              echo "window.GATE_CONFIG = { API_URL: \"${{ vars.API_URL }}\" };" > "$PROJ/app/src/main/assets/www/config.js"
+            fi
+            echo "::group::Building $ZIP"
+            if (cd "$PROJ" && gradle assembleDebug --no-daemon); then
+              cp "$PROJ/app/build/outputs/apk/debug/app-debug.apk" "apks/$NAME.apk"
+            else
+              echo "::error::Build failed for $ZIP"; FAIL=1
+            fi
+            echo "::endgroup::"
+          done
+          ls -la apks
+          [ -z "$FAIL" ]
 
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: GATE-ME-Notes-apk
-          path: ${{ env.PROJ }}/app/build/outputs/apk/debug/app-debug.apk
+          name: apks
+          path: apks/*.apk
